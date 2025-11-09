@@ -1,0 +1,146 @@
+version: '3.8'
+
+services:
+  # MCP Server
+  mcp-server:
+    build:
+      context: ./Polaris_MCP/mcp_server
+      dockerfile: Dockerfile
+    container_name: mcp-server
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - NODE_ENV=development
+    networks:
+      - automl-network
+    restart: unless-stopped
+
+  # Planner Agent
+  planner-agent:
+    build:
+      context: ./Planner-Agent/agent/planner
+      dockerfile: Dockerfile
+    container_name: planner-agent
+    ports:
+      - "8001:8001"
+    environment:
+      - PORT=8001
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_KEY=${SUPABASE_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - LOG_LEVEL=INFO
+    networks:
+      - automl-network
+    restart: unless-stopped
+    depends_on:
+      - mcp-server
+
+  # Dataset Agent
+  dataset-agent:
+    build:
+      context: ./dataset_agent/agents/dataset
+      dockerfile: Dockerfile
+    container_name: dataset-agent
+    ports:
+      - "8002:8002"
+    environment:
+      - PORT=8002
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_KEY=${SUPABASE_KEY}
+      - GCP_BUCKET_NAME=${GCP_BUCKET_NAME}
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/credentials.json
+      - KAGGLE_USERNAME=${KAGGLE_USERNAME}
+      - KAGGLE_KEY=${KAGGLE_KEY}
+      - AUTO_POLL_ON_START=true
+      - POLL_INTERVAL_SECONDS=10
+      - LOG_LEVEL=INFO
+    volumes:
+      - ${GOOGLE_APPLICATION_CREDENTIALS_PATH}:/app/credentials.json:ro
+    networks:
+      - automl-network
+    restart: unless-stopped
+    depends_on:
+      - mcp-server
+
+  # Training Agent
+  training-agent:
+    build:
+      context: ./Trainer-Agent/agent
+      dockerfile: Dockerfile
+    container_name: training-agent
+    ports:
+      - "8003:8003"
+    environment:
+      - PORT=8003
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_KEY=${SUPABASE_KEY}
+      - GCP_BUCKET_NAME=${GCP_BUCKET_NAME}
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/credentials.json
+      - AUTO_POLL_ON_START=true
+      - POLL_INTERVAL_SECONDS=10
+      - LOG_LEVEL=INFO
+    volumes:
+      - ${GOOGLE_APPLICATION_CREDENTIALS_PATH}:/app/credentials.json:ro
+    networks:
+      - automl-network
+    restart: unless-stopped
+    depends_on:
+      - mcp-server
+
+  # Backend
+  backend:
+    build:
+      context: ./Polaris_MCP/backend
+      dockerfile: Dockerfile
+    container_name: backend
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID}
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccount.json
+      - SESSION_COOKIE_NAME=__session
+      - SESSION_EXPIRES_IN=432000000
+      - NODE_ENV=development
+      - MCP_SERVER_URL=http://mcp-server:8000
+    volumes:
+      - ${FIREBASE_SERVICE_ACCOUNT_PATH}:/app/serviceAccount.json:ro
+    networks:
+      - automl-network
+    restart: unless-stopped
+    depends_on:
+      - mcp-server
+
+  # Frontend
+  frontend:
+    build:
+      context: ./Polaris_MCP/frontend
+      dockerfile: Dockerfile
+    container_name: frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_BASE_URL=http://localhost:4000
+      - VITE_FIREBASE_API_KEY=${VITE_FIREBASE_API_KEY}
+      - VITE_FIREBASE_AUTH_DOMAIN=${VITE_FIREBASE_AUTH_DOMAIN}
+      - VITE_FIREBASE_PROJECT_ID=${VITE_FIREBASE_PROJECT_ID}
+      - VITE_FIREBASE_APP_ID=${VITE_FIREBASE_APP_ID}
+    networks:
+      - automl-network
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+networks:
+  automl-network:
+    driver: bridge
+
+# Usage:
+# 1. Create a .env file in the root directory with all required variables
+# 2. Run: docker-compose up -d
+# 3. Check logs: docker-compose logs -f
+# 4. Stop all: docker-compose down
